@@ -24,6 +24,26 @@ struct Kind {
 /// Patterns starting with `*` match by suffix. Artifacts containing `/` are nested paths, and
 /// artifacts starting with `**/` are found at any depth below the project.
 const KINDS: &[Kind] = &[
+    // `Config.in.legacy` marks the source tree, which builds into `output`. `.br2-external.mk`
+    // marks an output directory, also one made with `make O=dir`, where `.config` must be kept.
+    // `dl` holds downloaded sources and is kept, because fetching them again is slow.
+    Kind {
+        name: "Buildroot",
+        markers: &["Config.in.legacy", ".br2-external.mk"],
+        weak_markers: &[],
+        artifact_dirs: &[
+            "output",
+            "build",
+            "graphs",
+            "host",
+            "images",
+            "legal-info",
+            "per-package",
+            "target",
+        ],
+        artifact_files: &[],
+        overrides: &[],
+    },
     Kind {
         name: "Bun",
         markers: &["bun.lock", "bun.lockb", "bunfig.toml"],
@@ -769,6 +789,48 @@ mod tests {
             vec!["KiCad"],
             artifacts.iter().map(|a| root.join(a)).collect::<Vec<_>>(),
         )];
+        assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn buildroot_cleans_output_but_keeps_downloads_and_config() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path();
+        touch(&root.join("br/Config.in.legacy"));
+        touch(&root.join("br/Makefile"));
+        touch(&root.join("br/.config"));
+        touch(&root.join("br/dl/busybox/busybox-1.37.0.tar.bz2"));
+        touch(&root.join("br/package/busybox/busybox.mk"));
+        touch(&root.join("br/output/.br2-external.mk"));
+        touch(&root.join("br/output/build/busybox-1.37.0/Makefile"));
+        touch(&root.join("out/.br2-external.mk"));
+        touch(&root.join("out/.config"));
+        touch(&root.join("out/Makefile"));
+        touch(&root.join("out/build/x"));
+        touch(&root.join("out/host/x"));
+        touch(&root.join("out/images/rootfs.ext4"));
+        touch(&root.join("out/target/x"));
+
+        let mut found = Vec::new();
+        let _ = scan(root, &[], &GlobSet::empty(), &mut |p| {
+            let artifacts = p.artifacts.into_iter().map(|(a, _)| a);
+            found.push((p.path, p.kinds, artifacts.collect::<Vec<_>>()));
+            ControlFlow::Continue(())
+        });
+
+        let out = ["build", "host", "images", "target"];
+        let expected = vec![
+            (
+                root.join("br"),
+                vec!["Buildroot"],
+                vec![root.join("br/output")],
+            ),
+            (
+                root.join("out"),
+                vec!["Buildroot"],
+                out.iter().map(|a| root.join("out").join(a)).collect(),
+            ),
+        ];
         assert_eq!(found, expected);
     }
 
