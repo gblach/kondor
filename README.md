@@ -20,9 +20,9 @@ What kondor does differently:
   `skipped`.
 - **Read-only directories can be removed.** Some build outputs contain read-only directories;
   with `--force` kondor makes them writable before removing them.
-- **Other project types.** Buildroot, Bun, Deno, KiCad, Meson, Yocto, Go (`vendor`) and Ruby
-  (`.bundle`, `vendor/bundle`) are detected, and Python projects are found by their project files
-  and also clean `.venv`, `venv`, `build` and `dist`.
+- **Other project types.** Buildroot, Bun, Deno, KiCad, Meson, Yocto, Zephyr, Go (`vendor`) and
+  Ruby (`.bundle`, `vendor/bundle`) are detected, and Python projects are found by their project
+  files and also clean `.venv`, `venv`, `build` and `dist`.
 - **Excludes are glob patterns.** `--exclude` takes patterns like `'**/vendor'` or `work/*`, and
   an excluded artifact is kept too, so `--exclude '**/target'` cleans everything except `target`
   directories. kondo's `--ignored-dirs` takes only plain directory paths and skips the projects
@@ -175,6 +175,8 @@ directory, including one made with `make O=dir`, is found by `.br2-external.mk`;
 directories are cleaned and `.config` is kept. The `dl` download cache is never cleaned.
 A Yocto build directory is found by `conf/bblayers.conf`. Its `sstate-cache` and `downloads` are
 kept, because rebuilding them takes hours.
+A Zephyr app is found by `prj.conf` and is not also reported as C/C++. A west workspace is found
+by `.west/config`, for `west build -s app` run from the workspace root.
 
 | Type      | Markers                                                                                 | Artifacts                                                                                                                     |
 | --------- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -199,6 +201,7 @@ kept, because rebuilding them takes hours.
 | Scala     | `build.sbt`                                                                             | `target`, `project/target`                                                                                                    |
 | Swift     | `Package.swift`                                                                         | `.build`, `.swiftpm`                                                                                                          |
 | Yocto     | `conf/bblayers.conf`                                                                    | `tmp`, `tmp-*`, `cache`                                                                                                       |
+| Zephyr    | `prj.conf`, `.west/config`                                                              | `build`, `build-*`                                                                                                            |
 | Zig       | `build.zig`                                                                             | `zig-cache`, `.zig-cache`, `zig-out`                                                                                          |
 
 ## Custom artifacts

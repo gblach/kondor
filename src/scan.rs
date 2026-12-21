@@ -254,6 +254,16 @@ const KINDS: &[Kind] = &[
         artifact_files: &[],
         overrides: &[],
     },
+    // `prj.conf` marks an app and `.west/config` the workspace, where `west build -s app` puts
+    // `build`. `build-*` covers the common `west build -d build-<board>` names.
+    Kind {
+        name: "Zephyr",
+        markers: &["prj.conf", ".west/config"],
+        weak_markers: &[],
+        artifact_dirs: &["build", "build-*"],
+        artifact_files: &[],
+        overrides: &["C/C++"],
+    },
     Kind {
         name: "Zig",
         markers: &["build.zig"],
@@ -894,6 +904,38 @@ mod tests {
                 .map(|a| root.join("build").join(a))
                 .collect(),
         )];
+        assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn zephyr_cleans_west_builds_in_workspace_and_apps() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path();
+        touch(&root.join(".west/config"));
+        touch(&root.join("build/CMakeCache.txt"));
+        touch(&root.join("app/CMakeLists.txt"));
+        touch(&root.join("app/prj.conf"));
+        touch(&root.join("app/src/main.c"));
+        touch(&root.join("app/build/zephyr/zephyr.elf"));
+        touch(&root.join("app/build-nrf52840dk/zephyr/zephyr.elf"));
+        touch(&root.join("zephyr/CMakeLists.txt"));
+        touch(&root.join("zephyr/west.yml"));
+
+        let mut found = Vec::new();
+        let _ = scan(root, &[], &GlobSet::empty(), &mut |p| {
+            let artifacts = p.artifacts.into_iter().map(|(a, _)| a);
+            found.push((p.path, p.kinds, artifacts.collect::<Vec<_>>()));
+            ControlFlow::Continue(())
+        });
+
+        let expected = vec![
+            (root.to_path_buf(), vec!["Zephyr"], vec![root.join("build")]),
+            (
+                root.join("app"),
+                vec!["Zephyr"],
+                vec![root.join("app/build"), root.join("app/build-nrf52840dk")],
+            ),
+        ];
         assert_eq!(found, expected);
     }
 
