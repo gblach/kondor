@@ -21,8 +21,9 @@ struct Kind {
     overrides: &'static [&'static str],
 }
 
-/// Patterns starting with `*` match by suffix. Artifacts containing `/` are nested paths, and
-/// artifacts starting with `**/` are found at any depth below the project.
+/// Patterns starting with `*` match by suffix and patterns ending with `*` by prefix. Markers and
+/// artifacts containing `/` are nested paths, and artifacts starting with `**/` are found at any
+/// depth below the project.
 const KINDS: &[Kind] = &[
     // `Config.in.legacy` marks the source tree, which builds into `output`. `.br2-external.mk`
     // marks an output directory, also one made with `make O=dir`, where `.config` must be kept.
@@ -244,6 +245,15 @@ const KINDS: &[Kind] = &[
         artifact_files: &[],
         overrides: &[],
     },
+    // `sstate-cache` and `downloads` are kept, because rebuilding them takes hours.
+    Kind {
+        name: "Yocto",
+        markers: &["conf/bblayers.conf"],
+        weak_markers: &[],
+        artifact_dirs: &["tmp", "tmp-*", "cache"],
+        artifact_files: &[],
+        overrides: &[],
+    },
     Kind {
         name: "Zig",
         markers: &["build.zig"],
@@ -385,6 +395,12 @@ fn is_contained(path: &str) -> bool {
         .all(|component| matches!(component, Component::Normal(_)))
 }
 
+fn is_real_nested_file(dir: &Path, relative: &str) -> bool {
+    let (parent, _) = relative.rsplit_once('/').unwrap_or_default();
+    is_real_nested_dir(dir, parent)
+        && fs::symlink_metadata(dir.join(relative)).is_ok_and(|meta| meta.is_file())
+}
+
 /// A symlink anywhere in a nested path would make the removal escape the project.
 fn is_real_nested_dir(dir: &Path, relative: &str) -> bool {
     let mut path = dir.to_path_buf();
@@ -429,9 +445,12 @@ fn matches(pattern: &str, name: &OsStr) -> bool {
     let Some(name) = name.to_str() else {
         return false;
     };
-    match pattern.strip_prefix('*') {
-        Some(suffix) => name.ends_with(suffix),
-        None => name == pattern,
+    if let Some(suffix) = pattern.strip_prefix('*') {
+        name.ends_with(suffix)
+    } else if let Some(prefix) = pattern.strip_suffix('*') {
+        name.starts_with(prefix)
+    } else {
+        name == pattern
     }
 }
 
@@ -483,11 +502,15 @@ fn is_python_output(dir: &Path, name: &OsStr) -> bool {
 }
 
 /// Returns the names of the detected kinds and their artifact patterns.
-fn detect_kinds(files: &[OsString]) -> (Vec<&'static str>, Patterns) {
+fn detect_kinds(dir: &Path, files: &[OsString]) -> (Vec<&'static str>, Patterns) {
     let has = |markers: &[&str]| {
-        markers
-            .iter()
-            .any(|marker| files.iter().any(|file| matches(marker, file)))
+        markers.iter().any(|marker| {
+            if marker.contains('/') {
+                is_real_nested_file(dir, marker)
+            } else {
+                files.iter().any(|file| matches(marker, file))
+            }
+        })
     };
     let mut matched: Vec<&Kind> = KINDS.iter().filter(|kind| has(kind.markers)).collect();
     if matched.is_empty() {
@@ -545,7 +568,7 @@ fn deep_dirs(dir: &Path, name: &str, found: &mut Vec<PathBuf>) {
     let Some((files, dirs)) = read_entries(dir) else {
         return;
     };
-    let (_, patterns) = detect_kinds(&files);
+    let (_, patterns) = detect_kinds(dir, &files);
     for child in dirs {
         let path = dir.join(&child);
         if found.contains(&path) {
@@ -627,7 +650,7 @@ pub fn scan(
     let Some((files, dirs)) = read_entries(dir) else {
         return ControlFlow::Continue(());
     };
-    let (mut kinds, patterns) = detect_kinds(&files);
+    let (mut kinds, patterns) = detect_kinds(dir, &files);
     let kondor = KondorFile::read(dir, &files);
     let (mut artifacts, from_kondor) = collect_artifacts(dir, &files, &dirs, &patterns, kondor);
     // A nested artifact like `vendor/bundle` is kept when a directory above it is excluded.
@@ -702,13 +725,16 @@ mod tests {
     #[test]
     fn bun_and_deno_projects_are_not_also_node() {
         let files = |names: &[&str]| names.iter().map(OsString::from).collect::<Vec<_>>();
-        assert_eq!(detect_kinds(&files(&["package.json"])).0, ["Node"]);
         assert_eq!(
-            detect_kinds(&files(&["bun.lock", "package.json"])).0,
+            detect_kinds(Path::new(""), &files(&["package.json"])).0,
+            ["Node"]
+        );
+        assert_eq!(
+            detect_kinds(Path::new(""), &files(&["bun.lock", "package.json"])).0,
             ["Bun"]
         );
         assert_eq!(
-            detect_kinds(&files(&["deno.json", "package.json"])).0,
+            detect_kinds(Path::new(""), &files(&["deno.json", "package.json"])).0,
             ["Deno"]
         );
     }
@@ -716,15 +742,18 @@ mod tests {
     #[test]
     fn makefile_counts_only_without_other_markers() {
         let files = |names: &[&str]| names.iter().map(OsString::from).collect::<Vec<_>>();
-        let (kinds, patterns) = detect_kinds(&files(&["Makefile"]));
+        let (kinds, patterns) = detect_kinds(Path::new(""), &files(&["Makefile"]));
         assert_eq!(kinds, ["C/C++"]);
         assert!(patterns.dirs.contains(&"build"));
 
-        let (kinds, patterns) = detect_kinds(&files(&["Makefile", "go.mod"]));
+        let (kinds, patterns) = detect_kinds(Path::new(""), &files(&["Makefile", "go.mod"]));
         assert_eq!(kinds, ["Go"]);
         assert_eq!(patterns.dirs, ["vendor"]);
 
-        let (kinds, _) = detect_kinds(&files(&["CMakeLists.txt", "Makefile", "go.mod"]));
+        let (kinds, _) = detect_kinds(
+            Path::new(""),
+            &files(&["CMakeLists.txt", "Makefile", "go.mod"]),
+        );
         assert_eq!(kinds, ["C/C++", "Go"]);
     }
 
@@ -831,6 +860,40 @@ mod tests {
                 out.iter().map(|a| root.join("out").join(a)).collect(),
             ),
         ];
+        assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn yocto_cleans_tmp_but_keeps_caches_and_conf() {
+        let temp = TempDir::new().unwrap();
+        let root = temp.path();
+        touch(&root.join("build/conf/bblayers.conf"));
+        touch(&root.join("build/conf/local.conf"));
+        touch(&root.join("build/bitbake-cookerdaemon.log"));
+        touch(&root.join("build/cache/bb_codeparser.dat"));
+        touch(&root.join("build/downloads/busybox-1.36.1.tar.bz2"));
+        touch(&root.join("build/sstate-cache/00/x.tar.zst"));
+        touch(&root.join("build/tmp/deploy/images/x"));
+        touch(&root.join("build/tmp-musl/work/x"));
+        fs::create_dir_all(root.join("fake/tmp")).unwrap();
+        symlink(root.join("build/conf"), root.join("fake/conf")).unwrap();
+
+        let mut found = Vec::new();
+        let _ = scan(root, &[], &GlobSet::empty(), &mut |p| {
+            let artifacts = p.artifacts.into_iter().map(|(a, _)| a);
+            found.push((p.path, p.kinds, artifacts.collect::<Vec<_>>()));
+            ControlFlow::Continue(())
+        });
+
+        let artifacts = ["cache", "tmp", "tmp-musl"];
+        let expected = vec![(
+            root.join("build"),
+            vec!["Yocto"],
+            artifacts
+                .iter()
+                .map(|a| root.join("build").join(a))
+                .collect(),
+        )];
         assert_eq!(found, expected);
     }
 

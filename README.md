@@ -20,9 +20,9 @@ What kondor does differently:
   `skipped`.
 - **Read-only directories can be removed.** Some build outputs contain read-only directories;
   with `--force` kondor makes them writable before removing them.
-- **Other project types.** Buildroot, Bun, Deno, KiCad, Meson, Go (`vendor`) and Ruby (`.bundle`,
-  `vendor/bundle`) are detected, and Python projects are found by their project files and also
-  clean `.venv`, `venv`, `build` and `dist`.
+- **Other project types.** Buildroot, Bun, Deno, KiCad, Meson, Yocto, Go (`vendor`) and Ruby
+  (`.bundle`, `vendor/bundle`) are detected, and Python projects are found by their project files
+  and also clean `.venv`, `venv`, `build` and `dist`.
 - **Excludes are glob patterns.** `--exclude` takes patterns like `'**/vendor'` or `work/*`, and
   an excluded artifact is kept too, so `--exclude '**/target'` cleans everything except `target`
   directories. kondo's `--ignored-dirs` takes only plain directory paths and skips the projects
@@ -161,7 +161,8 @@ and a hidden directory given as an argument (`kondor ~/.config/nvim`) is scanned
 
 ## Supported projects
 
-A directory is a project when it contains one of the marker files (`*` matches by suffix).
+A directory is a project when it contains one of the marker files (a leading `*` matches by
+suffix, a trailing `*` by prefix).
 Python's `__pycache__` directories are cleaned at any depth below the project. Python's `build`
 and `dist` are cleaned only when they hold nothing but packaging output: `lib`, `lib.*`,
 `bdist.*`, `temp.*` and `scripts-*` directories in `build`, and `*.whl`, `*.tar.gz`, `*.zip`
@@ -172,6 +173,8 @@ A `Makefile` counts only when no other marker is found, because projects of any 
 A Buildroot source tree is found by `Config.in.legacy` and its `output` is cleaned. An output
 directory, including one made with `make O=dir`, is found by `.br2-external.mk`; its build
 directories are cleaned and `.config` is kept. The `dl` download cache is never cleaned.
+A Yocto build directory is found by `conf/bblayers.conf`. Its `sstate-cache` and `downloads` are
+kept, because rebuilding them takes hours.
 
 | Type      | Markers                                                                                 | Artifacts                                                                                                                     |
 | --------- | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -195,6 +198,7 @@ directories are cleaned and `.config` is kept. The `dl` download cache is never 
 | Ruby      | `Gemfile`                                                                               | `.bundle`, `vendor/bundle`                                                                                                    |
 | Scala     | `build.sbt`                                                                             | `target`, `project/target`                                                                                                    |
 | Swift     | `Package.swift`                                                                         | `.build`, `.swiftpm`                                                                                                          |
+| Yocto     | `conf/bblayers.conf`                                                                    | `tmp`, `tmp-*`, `cache`                                                                                                       |
 | Zig       | `build.zig`                                                                             | `zig-cache`, `.zig-cache`, `zig-out`                                                                                          |
 
 ## Custom artifacts
